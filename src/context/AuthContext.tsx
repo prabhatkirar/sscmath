@@ -346,6 +346,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let authSeq = 0;
+    if (!auth || typeof (auth as any).onAuthStateChanged !== 'function') {
+      setUser(null);
+      setProfile(null);
+      setAuthReady(true);
+      return;
+    }
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       const seq = ++authSeq;
       if (!fbUser) {
@@ -393,10 +399,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
     });
-    return unsub;
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
   }, []);
 
   const signInWithGoogle = useCallback(async () => {
+    if (!auth || typeof (auth as any).app === 'undefined') {
+      setAuthError('Google Sign-In requires Firebase configuration in this environment.');
+      return;
+    }
     setSigningIn(true);
     setAuthError(null);
     try {
@@ -417,7 +429,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     setAuthError(null);
-    await signOut(auth);
+    if (auth && typeof (auth as any).app !== 'undefined') {
+      await signOut(auth);
+    }
+    setUser(null);
+    setProfile(null);
   }, []);
 
   const updateTargetPreferences = useCallback(

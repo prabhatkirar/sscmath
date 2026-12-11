@@ -1,4 +1,4 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, getApps } from 'firebase/app';
 import {
   browserLocalPersistence,
   getAuth,
@@ -16,7 +16,8 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
+const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
+
 let dbInstance: Firestore;
 try {
   dbInstance = initializeFirestore(
@@ -29,25 +30,47 @@ try {
     firebaseConfig.firestoreDatabaseId,
   );
 } catch {
-  dbInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  try {
+    dbInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  } catch {
+    dbInstance = {} as Firestore;
+  }
 }
 export const db = dbInstance;
-export const auth = getAuth(app);
-export const OAUTH_CLIENT_ID = firebaseConfig.oAuthClientId ?? '';
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-void setPersistence(auth, browserLocalPersistence).catch((err) => {
-  console.error('Failed to configure auth persistence:', err);
-});
+let authInstance: any;
+try {
+  authInstance = getAuth(app);
+  void setPersistence(authInstance, browserLocalPersistence).catch(() => {});
+} catch {
+  authInstance = {
+    currentUser: null,
+    onAuthStateChanged: (cb: (u: null) => void) => {
+      cb(null);
+      return () => {};
+    },
+  };
+}
+export const auth = authInstance;
+
+export const OAUTH_CLIENT_ID = firebaseConfig.oAuthClientId ?? '';
+let googleProviderInstance: GoogleAuthProvider | null = null;
+try {
+  googleProviderInstance = new GoogleAuthProvider();
+  googleProviderInstance.setCustomParameters({ prompt: 'select_account' });
+} catch {
+  // Fallback if auth provider fails initialization
+}
+export const googleProvider = googleProviderInstance ?? ({} as GoogleAuthProvider);
 
 async function testConnection(): Promise<void> {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !db || typeof db.type !== 'string') return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
+    // Non-blocking catch for static hosting / offline
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.warn('Firebase connection check: client is offline or unconfigured.');
     }
   }
 }
@@ -92,7 +115,7 @@ export function handleFirestoreError(
       emailVerified: auth.currentUser?.emailVerified,
       isAnonymous: auth.currentUser?.isAnonymous,
       tenantId: auth.currentUser?.tenantId,
-      providerInfo: (auth.currentUser?.providerData ?? []).map((provider) => ({
+      providerInfo: (auth.currentUser?.providerData ?? []).map((provider: { providerId?: string | null; email?: string | null }) => ({
         providerId: provider.providerId,
         email: provider.email,
       })),

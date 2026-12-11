@@ -177,11 +177,13 @@ function passivelyCacheResponse(url: string, data: unknown): void {
 }
 
 export async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+  // On static hosting (like Vercel) where /api routes return index.html or fail, try offline fallback immediately
+  const offlineData = await tryOfflineFallback<T>(url, options);
+  if (offlineData !== null) {
+    return offlineData;
+  }
+
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    const offlineData = await tryOfflineFallback<T>(url, options);
-    if (offlineData !== null) {
-      return offlineData;
-    }
     if (url.startsWith('/api/ai/')) {
       throw new Error('Ask AI requires an active internet connection. Short Tricks & Saved Solutions are available offline.');
     }
@@ -190,7 +192,7 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
   const user = auth.currentUser;
   const headers = new Headers(options.headers ?? {});
 
-  if (user) {
+  if (user && typeof user.getIdToken === 'function') {
     try {
       const token = await user.getIdToken();
       if (token) {
@@ -209,9 +211,9 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
   try {
     res = await fetch(url, { ...options, headers });
   } catch (networkErr) {
-    const offlineData = await tryOfflineFallback<T>(url, options);
-    if (offlineData !== null) {
-      return offlineData;
+    const cachedFallback = await tryOfflineFallback<T>(url, options);
+    if (cachedFallback !== null) {
+      return cachedFallback;
     }
     throw networkErr;
   }
@@ -234,17 +236,15 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
     jsonValid = true;
   }
 
-  if (!res.ok || !jsonValid) {
-    if (res.status >= 404 || !jsonValid) {
-      const offlineData = await tryOfflineFallback<T>(url, options);
-      if (offlineData !== null) {
-        return offlineData;
-      }
+  if (!res.ok || !jsonValid || isHtmlBody) {
+    const cachedFallback = await tryOfflineFallback<T>(url, options);
+    if (cachedFallback !== null) {
+      return cachedFallback;
     }
     const errMsg =
       jsonValid && typeof parsed === 'object' && parsed !== null && 'error' in parsed
         ? String((parsed as { error: unknown }).error)
-        : !jsonValid
+        : !jsonValid || isHtmlBody
           ? 'Study backend API is unavailable in this environment.'
           : `Request failed with status ${res.status}`;
     throw new Error(errMsg);
@@ -252,9 +252,9 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
 
   const validated = validateAndNormalizeEndpointPayload(url, parsed);
   if (!validated.valid) {
-    const offlineData = await tryOfflineFallback<T>(url, options);
-    if (offlineData !== null) {
-      return offlineData;
+    const cachedFallback = await tryOfflineFallback<T>(url, options);
+    if (cachedFallback !== null) {
+      return cachedFallback;
     }
     throw new Error('Received unexpected response shape from study API.');
   }
