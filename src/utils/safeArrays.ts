@@ -1,19 +1,4 @@
-import type {
-  CanonicalQuestion,
-  ChapterItem,
-  ConceptItem,
-  SubtopicItem,
-  TaxonomyFacets,
-  TopicItem,
-} from '../types/content';
-
-export interface NormalizedTaxonomyPayload {
-  chapters: ChapterItem[];
-  topics: TopicItem[];
-  subtopics: SubtopicItem[];
-  concepts: ConceptItem[];
-  facets: TaxonomyFacets;
-}
+import type { ChapterItem, ConceptItem, SubtopicItem, TopicItem, TaxonomyFacets, CanonicalQuestion } from '../types/content';
 
 export const EMPTY_TAXONOMY_FACETS: TaxonomyFacets = {
   exams: [],
@@ -41,65 +26,43 @@ export function asArray<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];
 }
 
-export function safeMap<T, U>(
-  value: unknown,
-  mapper: (item: T, index: number, array: T[]) => U,
-): U[] {
-  return asArray<T>(value).map(mapper);
-}
-
-function toSafeInt(val: unknown): number {
-  return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.round(val) : 0;
+export function looksLikeHtmlPayload(text: string): boolean {
+  if (!text || typeof text !== 'string') return false;
+  const trimmed = text.trim().toLowerCase();
+  return (
+    trimmed.startsWith('<!doctype') ||
+    trimmed.startsWith('<html') ||
+    trimmed.startsWith('<head') ||
+    trimmed.startsWith('<body') ||
+    trimmed.includes('</html>')
+  );
 }
 
 export function normalizeTaxonomyFacets(raw: unknown): TaxonomyFacets {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return {
-      ...EMPTY_TAXONOMY_FACETS,
-      counts: { ...EMPTY_TAXONOMY_FACETS.counts },
-    };
+    return { ...EMPTY_TAXONOMY_FACETS, counts: { ...EMPTY_TAXONOMY_FACETS.counts } };
   }
   const obj = raw as Partial<TaxonomyFacets>;
-  const rawCounts =
-    obj.counts && typeof obj.counts === 'object' && !Array.isArray(obj.counts)
-      ? obj.counts
-      : ({} as Partial<TaxonomyFacets['counts']>);
-
   return {
     exams: asArray(obj.exams),
     years: asArray(obj.years),
     tiers: asArray(obj.tiers),
     shifts: asArray(obj.shifts),
     difficulties: asArray(obj.difficulties),
-    counts: {
-      chapters: toSafeInt(rawCounts.chapters),
-      topics: toSafeInt(rawCounts.topics),
-      subtopics: toSafeInt(rawCounts.subtopics),
-      concepts: toSafeInt(rawCounts.concepts),
-      formulas: toSafeInt(rawCounts.formulas),
-      rules: toSafeInt(rawCounts.rules),
-      tricks: toSafeInt(rawCounts.tricks),
-      solvedExamples: toSafeInt(rawCounts.solvedExamples),
-      totalCanonicalQuestions: toSafeInt(rawCounts.totalCanonicalQuestions),
-      readyQuestions: toSafeInt(rawCounts.readyQuestions),
-      reviewRequiredQuestions: toSafeInt(rawCounts.reviewRequiredQuestions),
-      ineligibleQuestions: toSafeInt(rawCounts.ineligibleQuestions),
-    },
+    counts: { ...EMPTY_TAXONOMY_FACETS.counts, ...(obj.counts ?? {}) },
   };
 }
 
-export function normalizeTaxonomyPayload(raw: unknown): NormalizedTaxonomyPayload | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return null;
-  }
+export function normalizeTaxonomyPayload(raw: unknown): {
+  chapters: ChapterItem[];
+  topics: TopicItem[];
+  subtopics: SubtopicItem[];
+  concepts: ConceptItem[];
+  facets: TaxonomyFacets;
+} | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
-  if ('error' in obj && typeof obj.error === 'string' && !Array.isArray(obj.chapters)) {
-    return null;
-  }
-  if (!Array.isArray(obj.chapters) && !Array.isArray(obj.concepts)) {
-    return null;
-  }
-
+  if (!Array.isArray(obj.chapters) && !Array.isArray(obj.concepts)) return null;
   return {
     chapters: asArray<ChapterItem>(obj.chapters),
     topics: asArray<TopicItem>(obj.topics),
@@ -116,23 +79,15 @@ export function normalizeItemsListResponse<T>(raw: unknown): {
   limit: number;
   totalPages: number;
 } | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return null;
-  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
-  if (!Array.isArray(obj.items)) {
-    return null;
-  }
   const items = asArray<T>(obj.items);
   return {
     items,
-    total: typeof obj.total === 'number' && Number.isFinite(obj.total) ? obj.total : items.length,
-    page: typeof obj.page === 'number' && Number.isFinite(obj.page) && obj.page > 0 ? obj.page : 1,
-    limit: typeof obj.limit === 'number' && Number.isFinite(obj.limit) && obj.limit > 0 ? obj.limit : 15,
-    totalPages:
-      typeof obj.totalPages === 'number' && Number.isFinite(obj.totalPages) && obj.totalPages > 0
-        ? obj.totalPages
-        : 1,
+    total: typeof obj.total === 'number' ? obj.total : items.length,
+    page: typeof obj.page === 'number' ? obj.page : 1,
+    limit: typeof obj.limit === 'number' ? obj.limit : 20,
+    totalPages: typeof obj.totalPages === 'number' ? obj.totalPages : 1,
   };
 }
 
@@ -142,28 +97,12 @@ export function normalizeAllocatedResponse(raw: unknown): {
   totalMatchingPoolCount: number;
   excludedCompletedCount: number;
 } | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return null;
-  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
-  if (!Array.isArray(obj.allocated)) {
-    return null;
-  }
-  const allocated = asArray<CanonicalQuestion>(obj.allocated);
   return {
-    allocated,
-    availableRemainingCount: toSafeInt(obj.availableRemainingCount),
-    totalMatchingPoolCount: toSafeInt(obj.totalMatchingPoolCount),
-    excludedCompletedCount: toSafeInt(obj.excludedCompletedCount),
+    allocated: asArray<CanonicalQuestion>(obj.allocated),
+    availableRemainingCount: typeof obj.availableRemainingCount === 'number' ? obj.availableRemainingCount : 0,
+    totalMatchingPoolCount: typeof obj.totalMatchingPoolCount === 'number' ? obj.totalMatchingPoolCount : 0,
+    excludedCompletedCount: typeof obj.excludedCompletedCount === 'number' ? obj.excludedCompletedCount : 0,
   };
-}
-
-export function looksLikeHtmlPayload(text: string): boolean {
-  const trimmed = text.trimStart().slice(0, 64).toLowerCase();
-  return (
-    trimmed.startsWith('<!doctype') ||
-    trimmed.startsWith('<html') ||
-    trimmed.startsWith('<head') ||
-    trimmed.startsWith('<body')
-  );
 }
